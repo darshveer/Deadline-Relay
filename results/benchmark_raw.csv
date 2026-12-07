@@ -1,0 +1,9 @@
+policy,run_idx,duration_sec,total_tier1_alerts,missed_tier1_alerts,tier1_miss_rate,median_critical_latency_ms,p99_critical_latency_ms,bulk_bytes_acked,bulk_goodput_kbps,bulk_goodput_ratio,telemetry_queued,telemetry_dropped_stale,stale_telemetry_delivered,outage_recovery_lag_ms,slack_steals
+fifo_default,1,15,142,142,1.0,3824.5,5889.68,14499840,7733.25,0.989,146,0,112,,0
+fifo_default,2,15,157,157,1.0,2397.0,5791.0,14434304,7698.3,0.985,146,0,124,,0
+fifo_windowed,1,15,196,191,0.9745,1090.5,6636.5,11534336,6151.65,0.787,149,0,137,,0
+fifo_windowed,2,15,211,209,0.9905,1891.0,8544.0,8929280,4762.28,0.609,149,0,137,,0
+strict_prio,1,15,194,0,0.0,29.0,67.14,11534336,6151.65,0.787,149,0,0,,0
+strict_prio,2,15,198,0,0.0,29.0,83.06,11157504,5950.67,0.761,149,0,0,,0
+deadline_relay,1,15,186,0,0.0,29.0,74.75,11534336,6151.65,0.787,149,0,0,,12
+deadline_relay,2,15,203,0,0.0,30.0,80.0,11427840,6094.85,0.78,149,0,0,,16

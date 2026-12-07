@@ -1,0 +1,3 @@
+policy,run_idx,duration_sec,total_tier1_alerts,missed_tier1_alerts,tier1_miss_rate,median_critical_latency_ms,p99_critical_latency_ms,bulk_bytes_acked,bulk_goodput_kbps,bulk_goodput_ratio,telemetry_queued,telemetry_dropped_stale,stale_telemetry_delivered,outage_recovery_lag_ms,slack_steals
+fifo_default,1,30,378,378,1.0,4262.0,14214.65,18096128,4825.63,0.952,291,0,274,47.56,0
+deadline_relay,1,30,407,153,0.3759,53.0,10844.0,17145856,4572.23,0.902,299,111,1,48.77,30

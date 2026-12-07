@@ -1,0 +1,38 @@
+[
+  {
+    "policy": "fifo_default",
+    "run_idx": 1,
+    "duration_sec": 30,
+    "total_tier1_alerts": 378,
+    "missed_tier1_alerts": 378,
+    "tier1_miss_rate": 1.0,
+    "median_critical_latency_ms": 4262.0,
+    "p99_critical_latency_ms": 14214.65,
+    "bulk_bytes_acked": 18096128,
+    "bulk_goodput_kbps": 4825.63,
+    "bulk_goodput_ratio": 0.952,
+    "telemetry_queued": 291,
+    "telemetry_dropped_stale": 0,
+    "stale_telemetry_delivered": 274,
+    "outage_recovery_lag_ms": 47.56,
+    "slack_steals": 0
+  },
+  {
+    "policy": "deadline_relay",
+    "run_idx": 1,
+    "duration_sec": 30,
+    "total_tier1_alerts": 407,
+    "missed_tier1_alerts": 153,
+    "tier1_miss_rate": 0.3759,
+    "median_critical_latency_ms": 53.0,
+    "p99_critical_latency_ms": 10844.0,
+    "bulk_bytes_acked": 17145856,
+    "bulk_goodput_kbps": 4572.23,
+    "bulk_goodput_ratio": 0.902,
+    "telemetry_queued": 299,
+    "telemetry_dropped_stale": 111,
+    "stale_telemetry_delivered": 1,
+    "outage_recovery_lag_ms": 48.77,
+    "slack_steals": 30
+  }
+]
