@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Network topology & 1 Hz trace replayer (user-space proxy + Mininet tc qdisc)."""
+"""Network topology & trace replayer (user-space proxy + Mininet tc qdisc)."""
 
 import argparse
 import csv
@@ -14,17 +14,29 @@ from collections import deque
 
 
 def load_trace(trace_file):
+    """Load trace CSV into list of (time_sec, rate_bps, delay_ms, loss_pct)."""
     if not trace_file or not pathlib.Path(trace_file).exists():
         return []
-    with open(trace_file, "r") as f:
-        return [
-            (
-                float(r.get("bitrate_kbps", 10000.0)) * 1000.0,
-                float(r.get("delay_ms", 25.0)),
-                float(r.get("loss_pct", 0.0)),
-            )
-            for r in csv.DictReader(f)
-        ]
+    rows = []
+    with open(trace_file, "r", encoding="utf-8-sig") as f:
+        for i, r in enumerate(csv.DictReader(f)):
+            t = float(r.get("time_sec", i))
+            rate_bps = float(r.get("bitrate_kbps", 10000.0)) * 1000.0
+            delay_ms = float(r.get("delay_ms", 25.0))
+            loss_pct = float(r.get("loss_pct", 0.0))
+            rows.append((t, rate_bps, delay_ms, loss_pct))
+    return rows
+
+
+def _step_duration(trace, idx):
+    """Compute sleep duration for trace[idx] using actual time_sec deltas."""
+    if len(trace) <= 1:
+        return 1.0
+    curr_t = trace[idx][0]
+    next_idx = (idx + 1) % len(trace)
+    if next_idx == 0:
+        return 1.0
+    return max(0.05, trace[next_idx][0] - curr_t)
 
 
 class UserSpaceLinkProxy:
@@ -45,124 +57,238 @@ class UserSpaceLinkProxy:
         self.trace = load_trace(trace_file)
 
         self.running = False
-        self.rate_bps = 10_000_000.0
-        self.delay_ms = 25.0
-        self.loss_pct = 0.0
-        self._thread = None
+        if self.trace:
+            _, self.rate_bps, self.delay_ms, self.loss_pct = self.trace[0]
+        else:
+            self.rate_bps = 10_000_000.0
+            self.delay_ms = 25.0
+            self.loss_pct = 0.0
+
+        self._srv_sock = None
+        self._serve_thread = None
+        self._replay_thread = None
+        self._forward_threads = []
 
     def _replay_trace(self):
         idx = 0
         while self.running and self.trace:
-            self.rate_bps, self.delay_ms, self.loss_pct = self.trace[idx % len(self.trace)]
-            idx += 1
-            time.sleep(1.0)
+            _, self.rate_bps, self.delay_ms, self.loss_pct = self.trace[idx]
+            dt = _step_duration(self.trace, idx)
+            idx = (idx + 1) % len(self.trace)
+            end_t = time.monotonic() + dt
+            while self.running and time.monotonic() < end_t:
+                time.sleep(min(0.05, max(0.005, end_t - time.monotonic())))
 
     def start(self):
+        print(
+            "[WARN] Running in --mode user (dev/CI proxy). "
+            "Partial TCP packet loss and kernel RTO are NOT emulated; "
+            "use --mode mininet for final benchmark evaluation.",
+            file=sys.stderr,
+        )
         self.running = True
         if self.trace:
-            threading.Thread(target=self._replay_trace, daemon=True).start()
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-        self._thread.start()
+            self._replay_thread = threading.Thread(target=self._replay_trace, daemon=True)
+            self._replay_thread.start()
+        self._serve_thread = threading.Thread(target=self._serve, daemon=True)
+        self._serve_thread.start()
 
     def stop(self):
         self.running = False
-        if self._thread:
-            self._thread.join(timeout=1.0)
+        if self._srv_sock:
+            try:
+                self._srv_sock.close()
+            except OSError:
+                pass
+        if self._serve_thread:
+            self._serve_thread.join(timeout=1.0)
+        if self._replay_thread:
+            self._replay_thread.join(timeout=1.0)
+        for t in list(self._forward_threads):
+            t.join(timeout=0.5)
+        self._forward_threads.clear()
 
     def _serve(self):
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind((self.listen_host, self.listen_port))
-        srv.listen(5)
-        srv.settimeout(0.5)
+        srv.listen(32)
+        srv.settimeout(0.2)
+        self._srv_sock = srv
 
-        while self.running:
+        try:
+            while self.running:
+                try:
+                    client_sock, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+
+                # Reject fresh connections while emulated channel is in full outage
+                if self.rate_bps <= 0.0 or self.loss_pct >= 0.999:
+                    try:
+                        client_sock.close()
+                    except OSError:
+                        pass
+                    continue
+
+                try:
+                    target_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    target_sock.connect((self.target_host, self.target_port))
+                except OSError:
+                    client_sock.close()
+                    continue
+
+                t = threading.Thread(target=self._forward, args=(client_sock, target_sock), daemon=True)
+                t.start()
+                self._forward_threads = [ft for ft in self._forward_threads if ft.is_alive()] + [t]
+        finally:
             try:
-                client_sock, _ = srv.accept()
-            except socket.timeout:
-                continue
+                srv.close()
             except OSError:
-                break
-
-            try:
-                target_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                target_sock.connect((self.target_host, self.target_port))
-            except OSError:
-                client_sock.close()
-                continue
-
-            self._forward(client_sock, target_sock)
-
-        srv.close()
+                pass
+            self._srv_sock = None
 
     def _forward(self, client_sock, target_sock):
         client_sock.setblocking(False)
         target_sock.setblocking(False)
+        client_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        target_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
         uplink_q = deque()  # (release_time_mono, data)
+        ack_buf = bytearray()
         tokens = 32768.0
         last_t = time.monotonic()
 
-        while self.running:
-            now = time.monotonic()
-            dt = now - last_t
-            last_t = now
-            tokens = min(32768.0, tokens + (self.rate_bps / 8.0) * dt) if self.rate_bps > 0 else 0.0
+        poller = select.poll()
+        rdhup = getattr(select, "POLLRDHUP", 0)
+        c_fd = client_sock.fileno()
+        t_fd = target_sock.fileno()
 
-            max_q = max(16384, int((self.rate_bps / 8.0) * 0.050))
-            queued = sum(len(d) for _, d in uplink_q)
+        try:
+            while self.running:
+                now = time.monotonic()
+                dt = now - last_t
+                last_t = now
+                in_outage = self.rate_bps <= 0.0 or self.loss_pct >= 0.999
+                tokens = min(32768.0, tokens + (self.rate_bps / 8.0) * dt) if not in_outage else 0.0
 
-            # Exert TCP backpressure when bottleneck queue is full or link is in outage
-            rlist = [target_sock]
-            if self.rate_bps > 0 and self.loss_pct < 1.0 and queued < max_q:
-                rlist.append(client_sock)
+                max_q = max(16384, int((self.rate_bps / 8.0) * 0.050)) if not in_outage else 16384
+                queued = sum(len(d) for _, d in uplink_q)
 
-            sel_timeout = 0.001 if uplink_q else 0.01
+                c_events = select.POLLERR | select.POLLHUP | rdhup
+                if not in_outage and queued < max_q:
+                    c_events |= select.POLLIN
+                if ack_buf:
+                    c_events |= select.POLLOUT
+
+                t_events = select.POLLIN | select.POLLERR | select.POLLHUP
+                poller.register(c_fd, c_events)
+                poller.register(t_fd, t_events)
+
+                timeout_ms = 1 if (uplink_q or ack_buf) else 10
+                try:
+                    events = poller.poll(timeout_ms)
+                except (OSError, ValueError):
+                    break
+
+                closed = False
+                for fd, ev in events:
+                    if fd == c_fd:
+                        if ev & (select.POLLERR | select.POLLHUP | rdhup):
+                            closed = True
+                            break
+                        if ev & select.POLLIN:
+                            try:
+                                data = client_sock.recv(65536)
+                                if not data:
+                                    closed = True
+                                    break
+                                uplink_q.append((now + self.delay_ms / 1000.0, data))
+                            except BlockingIOError:
+                                pass
+                            except OSError:
+                                closed = True
+                                break
+                        if ev & select.POLLOUT and ack_buf:
+                            try:
+                                sent = client_sock.send(ack_buf)
+                                del ack_buf[:sent]
+                            except BlockingIOError:
+                                pass
+                            except OSError:
+                                closed = True
+                                break
+                    elif fd == t_fd:
+                        if ev & (select.POLLERR | select.POLLHUP):
+                            # Drain any remaining ACKs before closing
+                            try:
+                                tail = target_sock.recv(65536)
+                                if tail:
+                                    ack_buf.extend(tail)
+                            except OSError:
+                                pass
+                            if not ack_buf:
+                                closed = True
+                                break
+                        if ev & select.POLLIN:
+                            try:
+                                ack = target_sock.recv(65536)
+                                if not ack:
+                                    closed = True
+                                    break
+                                ack_buf.extend(ack)
+                            except BlockingIOError:
+                                pass
+                            except OSError:
+                                closed = True
+                                break
+
+                if closed:
+                    break
+
+                if ack_buf:
+                    try:
+                        sent = client_sock.send(ack_buf)
+                        del ack_buf[:sent]
+                    except BlockingIOError:
+                        pass
+                    except OSError:
+                        break
+
+                now = time.monotonic()
+                while uplink_q and tokens > 0 and not in_outage:
+                    rel_t, chunk = uplink_q[0]
+                    if now < rel_t:
+                        break
+                    n = min(len(chunk), int(tokens))
+                    if n <= 0:
+                        break
+                    try:
+                        sent = target_sock.send(chunk[:n])
+                        tokens -= sent
+                        if sent < len(chunk):
+                            uplink_q[0] = (rel_t, chunk[sent:])
+                        else:
+                            uplink_q.popleft()
+                    except BlockingIOError:
+                        break
+                    except OSError:
+                        closed = True
+                        break
+
+                if closed:
+                    break
+        finally:
             try:
-                readable, _, _ = select.select(rlist, [], [], sel_timeout)
-            except (OSError, select.error):
-                break
-
-            if client_sock in readable:
-                try:
-                    data = client_sock.recv(65536)
-                    if not data:
-                        break
-                    uplink_q.append((now + self.delay_ms / 1000.0, data))
-                except BlockingIOError:
-                    pass
-                except OSError:
-                    break
-
-            while uplink_q and tokens > 0 and self.rate_bps > 0:
-                rel_t, chunk = uplink_q[0]
-                if now < rel_t:
-                    break
-                n = min(len(chunk), int(tokens))
-                if n <= 0:
-                    break
-                try:
-                    sent = target_sock.send(chunk[:n])
-                    tokens -= sent
-                    if sent < len(chunk):
-                        uplink_q[0] = (rel_t, chunk[sent:])
-                    else:
-                        uplink_q.popleft()
-                except (BlockingIOError, OSError):
-                    break
-
-            if target_sock in readable:
-                try:
-                    ack = target_sock.recv(65536)
-                    if not ack:
-                        break
-                    client_sock.sendall(ack)
-                except BlockingIOError:
-                    pass
-                except OSError:
-                    break
-
-        client_sock.close()
-        target_sock.close()
+                client_sock.close()
+            except OSError:
+                pass
+            try:
+                target_sock.close()
+            except OSError:
+                pass
 
 
 class Mininet5GTopo:
@@ -172,6 +298,10 @@ class Mininet5GTopo:
         self.trace = load_trace(trace_file)
         self.net = None
         self.running = False
+        self.iface = "s1-eth2"
+        self.tc_steps_applied = 0
+        self.tc_errors = 0
+        self._tc_thread = None
 
     def build_and_run(self):
         try:
@@ -192,27 +322,50 @@ class Mininet5GTopo:
         self.net.start()
 
         self.running = True
-        threading.Thread(target=self._tc_loop, args=("s1-eth2",), daemon=True).start()
+        self._tc_thread = threading.Thread(target=self._tc_loop, args=(self.iface,), daemon=True)
+        self._tc_thread.start()
         return True
+
+    def _run_tc(self, cmd):
+        res = subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if res.returncode != 0:
+            self.tc_errors += 1
+            if self.tc_errors <= 5:
+                print(f"[Mininet tc WARN] '{cmd}' failed: {res.stderr.strip()}", file=sys.stderr)
+        return res.returncode == 0
 
     def _tc_loop(self, iface):
         idx = 0
-        while self.running and self.trace:
-            rate_bps, delay_ms, loss_pct = self.trace[idx % len(self.trace)]
-            rate_kbit = max(1, int(rate_bps / 1000.0))
-            subprocess.run(
-                f"tc qdisc replace dev {iface} root handle 1: tbf rate {rate_kbit}kbit burst 16kbit latency 50ms",
-                shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            subprocess.run(
-                f"tc qdisc replace dev {iface} parent 1:1 handle 10: netem delay {delay_ms}ms loss {loss_pct * 100:.1f}%",
-                shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            idx += 1
-            time.sleep(1.0)
+        try:
+            while self.running and self.trace:
+                _, rate_bps, delay_ms, loss_pct = self.trace[idx]
+                is_blackout = (rate_bps <= 0.0) or (loss_pct >= 0.999)
+                if is_blackout:
+                    self._run_tc(f"tc qdisc replace dev {iface} root handle 1: tbf rate 1000kbit burst 16kbit latency 50ms")
+                    self._run_tc(f"tc qdisc replace dev {iface} parent 1:1 handle 10: netem delay {delay_ms:.1f}ms loss 100%")
+                else:
+                    rate_kbit = max(1, int(rate_bps / 1000.0))
+                    self._run_tc(f"tc qdisc replace dev {iface} root handle 1: tbf rate {rate_kbit}kbit burst 16kbit latency 50ms")
+                    self._run_tc(f"tc qdisc replace dev {iface} parent 1:1 handle 10: netem delay {delay_ms:.1f}ms loss {loss_pct * 100:.2f}%")
+                self.tc_steps_applied += 1
+
+                dt = _step_duration(self.trace, idx)
+                idx = (idx + 1) % len(self.trace)
+                end_t = time.monotonic() + dt
+                while self.running and time.monotonic() < end_t:
+                    time.sleep(min(0.05, max(0.005, end_t - time.monotonic())))
+        finally:
+            self._cleanup_tc(iface)
+
+    def _cleanup_tc(self, iface):
+        subprocess.run(f"tc qdisc del dev {iface} root", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def stop(self):
         self.running = False
+        if self._tc_thread:
+            self._tc_thread.join(timeout=1.5)
+        self._cleanup_tc(self.iface)
+        print(f"[Mininet tc] Applied {self.tc_steps_applied} steps on {self.iface} (errors={self.tc_errors})")
         if self.net:
             self.net.stop()
 

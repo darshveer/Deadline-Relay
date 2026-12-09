@@ -12,18 +12,23 @@ MSG_TYPE_ACK = 0x0A
 MSG_TYPE_PROBE = 0x0B
 
 TIER_NONE = 0
-TIER_CRITICAL = 1  # 100 ms budget
-TIER_WARNING = 2   # 500 ms budget
-TIER_NOTICE = 3    # 2000 ms budget
+TIER_CRITICAL = 1  # 100 ms relative TTL budget
+TIER_WARNING = 2   # 500 ms relative TTL budget
+TIER_NOTICE = 3    # 2000 ms relative TTL budget
 
-TIER_DEADLINE_MS = {
+TIER_TTL_MS = {
     TIER_CRITICAL: 100,
     TIER_WARNING: 500,
     TIER_NOTICE: 2000,
 }
+# Backwards-compatible alias for tests/importers
+TIER_DEADLINE_MS = TIER_TTL_MS
+
+MAX_PAYLOAD_LEN = 16 * 1024 * 1024  # Sanity cap against corrupted length fields
 
 # Big-Endian network byte order:
-# 28B header: magic(H), type(B), tier(B), id(I), ts_ms(Q), deadline_ms(I), offset(I), len(I)
+# 28B header: magic(H), type(B), tier(B), id(I), ts_ms(Q), ttl_ms(I), offset(I), len(I)
+# Note: ttl_ms is a relative budget in ms (0 for non-deadline traffic) to avoid 32-bit uptime overflow (>49.7 days).
 HEADER_FMT = ">HBBIQIII"
 FRAME_HEADER_SIZE = struct.calcsize(HEADER_FMT)
 
@@ -33,7 +38,7 @@ ACK_SIZE = struct.calcsize(ACK_FMT)
 
 FrameHeader = namedtuple(
     "FrameHeader",
-    "magic_bytes msg_type severity_tier msg_id timestamp_ms deadline_ms chunk_offset payload_len",
+    "magic_bytes msg_type severity_tier msg_id timestamp_ms ttl_ms chunk_offset payload_len",
 )
 AckPacket = namedtuple(
     "AckPacket",
@@ -41,7 +46,7 @@ AckPacket = namedtuple(
 )
 
 
-def pack_frame(msg_type, msg_id, timestamp_ms, payload, severity_tier=TIER_NONE, deadline_ms=0, chunk_offset=0):
+def pack_frame(msg_type, msg_id, timestamp_ms, payload, severity_tier=TIER_NONE, ttl_ms=0, chunk_offset=0):
     hdr = struct.pack(
         HEADER_FMT,
         MAGIC_BYTES,
@@ -49,7 +54,7 @@ def pack_frame(msg_type, msg_id, timestamp_ms, payload, severity_tier=TIER_NONE,
         severity_tier,
         msg_id,
         timestamp_ms,
-        deadline_ms,
+        ttl_ms,
         chunk_offset,
         len(payload),
     )
@@ -103,6 +108,10 @@ class StreamParser:
 
             msg_type = self.buf[2]
             if self.is_ack_stream or msg_type == MSG_TYPE_ACK:
+                if self.is_ack_stream and msg_type != MSG_TYPE_ACK:
+                    self.bytes_corrupted += 2
+                    del self.buf[:2]
+                    continue
                 if len(self.buf) < ACK_SIZE:
                     break
                 out.append(unpack_ack(self.buf[:ACK_SIZE]))
@@ -112,6 +121,10 @@ class StreamParser:
                 if len(self.buf) < FRAME_HEADER_SIZE:
                     break
                 hdr = unpack_header(self.buf[:FRAME_HEADER_SIZE])
+                if hdr.payload_len > MAX_PAYLOAD_LEN:
+                    self.bytes_corrupted += 2
+                    del self.buf[:2]
+                    continue
                 total = FRAME_HEADER_SIZE + hdr.payload_len
                 if len(self.buf) < total:
                     break

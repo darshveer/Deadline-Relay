@@ -29,8 +29,9 @@ class DeadlineRelayServer:
 
         self.listen_sock = None
         self.running = False
-        self.parsers = {}   # sock -> StreamParser
-        self.out_bufs = {}  # sock -> bytearray of pending ACKs
+        self.parsers = {}     # sock -> StreamParser
+        self.out_bufs = {}    # sock -> bytearray of pending ACKs
+        self.bulk_files = {}  # severity_tier -> open binary file handle
         self.frames_received = 0
         self._csv_file = None
         self._csv_writer = None
@@ -43,7 +44,7 @@ class DeadlineRelayServer:
         if write_hdr:
             self._csv_writer.writerow([
                 "timestamp_ms", "recv_timestamp_ms", "msg_type", "severity_tier",
-                "msg_id", "payload_len", "latency_ms", "deadline_ms", "missed_deadline",
+                "msg_id", "payload_len", "latency_ms", "ttl_ms", "missed_deadline",
             ])
 
         self.listen_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -62,22 +63,34 @@ class DeadlineRelayServer:
         except OSError:
             pass
 
+    def _get_bulk_file(self, severity_tier):
+        f = self.bulk_files.get(severity_tier)
+        if f is None or f.closed:
+            dest = self.out_dir / f"bulk_stream_{severity_tier}.bin"
+            # Open r+b if file exists so client outage reconnects resume without truncating
+            mode = "r+b" if dest.exists() else "w+b"
+            f = open(dest, mode)
+            self.bulk_files[severity_tier] = f
+        return f
+
     def process_frame(self, conn, hdr, payload, recv_ts_ms):
+        # Note: One-way latency (recv_ts_ms - hdr.timestamp_ms) assumes same-host
+        # emulation (localhost or single-host Mininet sharing CLOCK_MONOTONIC).
+        # Cross-host setups should rely on client-side ACK RTT logs as secondary metric.
         latency_ms = max(0, recv_ts_ms - hdr.timestamp_ms)
-        missed = 1 if (hdr.deadline_ms > 0 and recv_ts_ms > hdr.deadline_ms) else 0
+        missed = 1 if (hdr.ttl_ms > 0 and latency_ms > hdr.ttl_ms) else 0
 
         if self._csv_writer:
             self._csv_writer.writerow([
                 hdr.timestamp_ms, recv_ts_ms, hdr.msg_type, hdr.severity_tier,
-                hdr.msg_id, hdr.payload_len, latency_ms, hdr.deadline_ms, missed,
+                hdr.msg_id, hdr.payload_len, latency_ms, hdr.ttl_ms, missed,
             ])
 
         if hdr.msg_type == MSG_TYPE_BULK:
-            dest = self.out_dir / f"bulk_stream_{hdr.severity_tier}.bin"
-            mode = "r+b" if dest.exists() else "w+b"
-            with open(dest, mode) as f:
-                f.seek(hdr.chunk_offset)
-                f.write(payload)
+            f = self._get_bulk_file(hdr.severity_tier)
+            f.seek(hdr.chunk_offset)
+            f.write(payload)
+            f.flush()
 
         ack = pack_ack(hdr.msg_id, recv_ts_ms, hdr.msg_type)
         if conn is not None and conn in self.out_bufs:
@@ -160,6 +173,12 @@ class DeadlineRelayServer:
                 except OSError:
                     pass
                 self.listen_sock = None
+            for f in self.bulk_files.values():
+                try:
+                    f.close()
+                except OSError:
+                    pass
+            self.bulk_files.clear()
             if self._csv_file:
                 self._csv_file.close()
                 self._csv_file = None

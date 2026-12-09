@@ -47,3 +47,9 @@ desktop.ini
 # Logs & temporary files
 *.log
 *.tmp
+
+# Raw downloaded datasets & generated benchmark artifacts
+data/raw/
+results/**/received_files/*.bin
+results/received_files/*.bin
+results/test_*.csv

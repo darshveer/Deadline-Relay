@@ -25,14 +25,23 @@ class TestWireFormat(unittest.TestCase):
         self.assertEqual(ACK_SIZE, 16)
 
     def test_frame_header_pack_unpack(self):
-        raw = pack_frame(MSG_TYPE_ALERT, 42, 1000500, b"A" * 512, TIER_CRITICAL, 1000600, 0)
+        raw = pack_frame(MSG_TYPE_ALERT, 42, 1000500, b"A" * 512, TIER_CRITICAL, 100, 0)
         self.assertEqual(len(raw), 28 + 512)
         hdr = unpack_header(raw)
         self.assertEqual(hdr.magic_bytes, MAGIC_BYTES)
         self.assertEqual(hdr.msg_type, MSG_TYPE_ALERT)
         self.assertEqual(hdr.severity_tier, TIER_CRITICAL)
         self.assertEqual(hdr.msg_id, 42)
+        self.assertEqual(hdr.ttl_ms, 100)
         self.assertEqual(hdr.payload_len, 512)
+
+    def test_large_monotonic_timestamp_no_32bit_overflow(self):
+        # > 49.7 days uptime (2**32 ms = 4,294,967,296 ms) must pack/unpack cleanly with relative ttl_ms
+        ts_ms = (1 << 32) + 987654
+        raw = pack_frame(MSG_TYPE_ALERT, 99, ts_ms, b"Alert", TIER_CRITICAL, 100, 0)
+        hdr = unpack_header(raw)
+        self.assertEqual(hdr.timestamp_ms, ts_ms)
+        self.assertEqual(hdr.ttl_ms, 100)
 
     def test_ack_packet_pack_unpack(self):
         raw = pack_ack(101, 987654321, MSG_TYPE_BULK)

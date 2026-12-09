@@ -1,3 +1,5 @@
-policy,run_idx,duration_sec,total_tier1_alerts,missed_tier1_alerts,tier1_miss_rate,median_critical_latency_ms,p99_critical_latency_ms,bulk_bytes_acked,bulk_goodput_kbps,bulk_goodput_ratio,telemetry_queued,telemetry_dropped_stale,stale_telemetry_delivered,outage_recovery_lag_ms,slack_steals
-fifo_default,1,30,378,378,1.0,4262.0,14214.65,18096128,4825.63,0.952,291,0,274,47.56,0
-deadline_relay,1,30,407,153,0.3759,53.0,10844.0,17145856,4572.23,0.902,299,111,1,48.77,30
+mode,trace_file,trace_type,policy,run_idx,duration_sec,total_tier1_alerts,missed_tier1_alerts,tier1_miss_rate,median_critical_latency_ms,p99_critical_latency_ms,median_ack_rtt_ms,bulk_bytes_acked,bulk_goodput_kbps,bulk_goodput_ratio,telemetry_queued,telemetry_dropped_stale,stale_telemetry_delivered,outage_recovery_lag_ms,slack_steals,reconnect_count
+user,data/traces/real/nuwins_uplink_driving.csv,real,fifo_default,1,26,301,301,1.0,8051.0,16619.0,2916.94,11771904,3622.12,0.946,254,0,238,20.51,0,0
+user,data/traces/real/nuwins_uplink_driving.csv,real,fifo_default,2,26,315,315,1.0,7010.0,16830.0,2224.89,11755520,3617.08,0.945,253,0,238,10.25,0,0
+user,data/traces/real/nuwins_uplink_driving.csv,real,deadline_relay,1,26,330,157,0.4758,76.0,10901.21,49.72,11304960,3478.45,0.908,254,111,4,33.14,8,1
+user,data/traces/real/nuwins_uplink_driving.csv,real,deadline_relay,2,26,352,167,0.4744,75.0,10928.99,48.5,10805248,3324.69,0.868,253,112,6,37.1,7,1
