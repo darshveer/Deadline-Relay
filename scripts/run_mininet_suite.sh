@@ -103,6 +103,8 @@ echo "[4/4] Running UCC 5G Congested sweep -> results/mininet_ucc_congested/"
     --trace-label "UCC Real 5G Congested — Mininet tc (tbf + netem)"
 
 # Update primary plots/ & results/ with ground-truth Mininet walking + outage timeline
+rm -f results/metrics_*.csv
+cp results/mininet_walking/metrics_*.csv results/
 cp results/mininet_walking/benchmark_raw.csv results/benchmark_raw.csv
 cp results/mininet_walking/summary_metrics.json results/summary_metrics.json
 cp plots/mininet_walking/*.png plots/

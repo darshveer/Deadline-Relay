@@ -175,31 +175,21 @@ def plot_telemetry_staleness(bench_csv, outdir, provenance):
 
 
 def plot_outage_timeline(res_dir, outdir, provenance):
-    """Plots real measured outage recovery timeline if available, else analytical fallback."""
+    """Plots real measured outage recovery timeline if outage_timeline.csv exists; otherwise skips."""
     tl_csv = res_dir / "outage_timeline.csv"
+    if not tl_csv.exists():
+        return
+
     plt.figure(figsize=(8.0, 4.6), dpi=300)
-
-    if tl_csv.exists():
-        t, cap, goodput = [], [], []
-        with open(tl_csv, "r") as f:
-            for row in csv.DictReader(f):
-                t.append(float(row["time_sec"]))
-                cap.append(float(row["channel_kbps"]))
-                goodput.append(float(row["goodput_kbps"]))
-        plt.plot(t, cap, "k--", label="5G Trace Capacity", linewidth=1.5, alpha=0.7)
-        plt.plot(t, goodput, color="#5cb85c", label="DeadlineRelay Measured Goodput", linewidth=2.0)
-        plt.title(f"Measured Outage Recovery Timeline\n({provenance})", fontsize=11)
-    else:
-        t = np.linspace(0, 15, 300)
-        cap = np.where((t >= 5.0) & (t <= 8.0), 0.0, 8000.0)
-        tcp = np.where((t > 8.0) & (t < 10.5), 0.0, cap)
-        relay = np.where((t > 8.0) & (t < 8.28), 0.0, cap)
-        plt.plot(t, cap, "k--", label="5G Channel Capacity", linewidth=1.5, alpha=0.7)
-        plt.plot(t, tcp, color="#d9534f", label="Standard TCP (RTO lag ~2500 ms)", linewidth=2.0)
-        plt.plot(t, relay, color="#5cb85c", label="DeadlineRelay (Fast Reconnect < 300 ms)", linewidth=2.2)
-        plt.axvspan(5.0, 8.0, color="gray", alpha=0.25, label="Outage Window (0 kbps)")
-        plt.title("Outage Recovery Lag Post-Restoration (Analytical Illustration)", fontsize=11)
-
+    t, cap, goodput = [], [], []
+    with open(tl_csv, "r") as f:
+        for row in csv.DictReader(f):
+            t.append(float(row["time_sec"]))
+            cap.append(float(row["channel_kbps"]))
+            goodput.append(float(row["goodput_kbps"]))
+    plt.plot(t, cap, "k--", label="5G Trace Capacity", linewidth=1.5, alpha=0.7)
+    plt.plot(t, goodput, color="#5cb85c", label="DeadlineRelay Measured Goodput", linewidth=2.0)
+    plt.title(f"Measured Outage Recovery Timeline\n({provenance})", fontsize=11)
     plt.xlabel("Time (seconds)")
     plt.ylabel("Throughput (kbps)")
     plt.ylim(bottom=-200)

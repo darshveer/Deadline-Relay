@@ -4,6 +4,8 @@
 **Target**: Autonomous Edge-to-Cloud Deadline Delivery over Fluctuating 5G Links  
 **Scope**: Python 3.10+ / Linux Sockets / Mininet `tc` (`tbf` + `netem`) / Real Commercial 5G Traces
 
+> **Architecture Note:** `DeadlineRelay System Implementation Blueprint.pdf` captures the initial project proposal; this repository and README reflect the final simplified, Mininet-verified architecture (pure-Python `AdaptiveEWMA`, 3-state FSM, relative `ttl_ms`, empirical UCC/NUWiNS 5G traces, and real-TCP outage reconnect).
+
 ---
 
 ## 1. System Overview & Problem Statement
@@ -197,3 +199,12 @@ Executed on Ubuntu Linux (`Mininet 2.3.0` + `OVSSwitch` standalone + `tc tbf` + 
 2. **1 Hz Trace Granularity vs. Sub-Millisecond 5G NR Slots**: Public UCC and NUWiNS datasets are logged at 1 Hz (or 10 Hz binned to 1 Hz), which captures macro mobility, handovers, and blockages but smooths sub-millisecond 5G NR MAC scheduling jitter.
 3. **Single-Flow Isolation**: Current benchmarks evaluate one edge-to-cloud flow in isolation without competing TCP Cubic/BBR cross-traffic sharing the bottleneck `tc` queue.
 4. **Same-Host Monotonic Clock Assumption**: `server.py` computes one-way latency via `recv_ts_ms - hdr.timestamp_ms` using `CLOCK_MONOTONIC`, which is exact for localhost and single-host Mininet namespaces. For multi-host physical deployments, `client.py` also records cross-host-safe `rtt_samples_ms` (`median_ack_rtt_ms` in `summary_metrics.json`).
+
+---
+
+## 9. Scope for Future Work
+
+- **QUIC / HTTP/3 Multi-Streaming**: Move Q1/Q2/Q3 onto independent QUIC streams (or UDP/DTLS for Tier-1 alerts) to eliminate single-TCP loss-induced HOL blocking under packet drops.
+- **Loss-Aware BBR / Window Tuning**: Incorporate packet-loss signals into $W_{\max}$ and pacing for high-loss congested links (such as `ucc_congested_5g.csv` with up to 40% loss).
+- **Sub-Second 5G NR / Mahimahi Traces**: Replay millisecond-granularity 5G NR / Mahimahi packet-delivery traces to stress sub-frame scheduling and micro-fades.
+- **Multi-Flow Fairness Testing**: Evaluate DeadlineRelay alongside competing TCP Cubic/BBR background flows sharing the bottleneck `tc` queue.
