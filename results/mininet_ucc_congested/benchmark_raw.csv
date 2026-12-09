@@ -1,0 +1,13 @@
+mode,trace_file,trace_type,policy,run_idx,duration_sec,total_tier1_alerts,missed_tier1_alerts,tier1_miss_rate,median_critical_latency_ms,p99_critical_latency_ms,median_ack_rtt_ms,bulk_bytes_acked,bulk_goodput_kbps,bulk_goodput_ratio,telemetry_queued,telemetry_dropped_stale,stale_telemetry_delivered,outage_recovery_lag_ms,slack_steals,reconnect_count
+mininet,data/traces/real/ucc_congested_5g.csv,real,fifo_default,1,26,199,199,1.0,11149.0,18036.04,5634.34,6438912,1981.2,0.889,252,0,155,,0,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,fifo_default,2,26,209,209,1.0,11500.0,18162.16,6016.25,6348800,1953.48,0.876,252,0,159,,0,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,fifo_default,3,26,205,205,1.0,11204.0,18094.24,5569.32,6414336,1973.64,0.885,252,0,157,,0,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,fifo_windowed,1,26,0,0,1.0,26000.0,26000.0,105.62,4947968,1522.45,0.683,252,0,0,,0,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,fifo_windowed,2,26,0,0,1.0,26000.0,26000.0,105.64,4931584,1517.41,0.681,252,0,0,,0,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,fifo_windowed,3,26,0,0,1.0,26000.0,26000.0,105.69,4972544,1530.01,0.686,252,0,0,,0,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,strict_prio,1,26,317,258,0.8139,110.0,937.0,105.7,3178496,978.0,0.439,253,10,37,,0,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,strict_prio,2,26,311,259,0.8328,110.0,1808.6,105.68,3096576,952.79,0.427,253,19,35,,0,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,strict_prio,3,26,315,265,0.8413,110.0,1220.72,105.67,3112960,957.83,0.43,252,10,41,,0,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,deadline_relay,1,26,332,276,0.8313,110.0,827.57,105.81,3203072,985.56,0.442,252,29,21,,11,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,deadline_relay,2,26,355,308,0.8676,111.0,952.78,105.66,3178496,978.0,0.439,252,32,22,,13,0
+mininet,data/traces/real/ucc_congested_5g.csv,real,deadline_relay,3,26,333,275,0.8258,110.0,701.72,105.69,3178496,978.0,0.439,252,29,27,,12,0

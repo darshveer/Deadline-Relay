@@ -257,9 +257,10 @@ class DeadlineRelayClient:
         return self.b_inflight == 0 or (self.b_inflight + frame_size <= self.w_max)
 
     def _pop_fresh_telemetry(self, now_ms):
+        est_one_way_ms = (self.smoothed_rtt_ms * 0.5) if self.config.risk_and_triage else 0.0
         while self.q2_telemetry:
             msg_id, ts_ms, payload = self.q2_telemetry[0]
-            if (now_ms - ts_ms) > 250:
+            if (now_ms - ts_ms) + est_one_way_ms > 250.0:
                 self.q2_telemetry.popleft()
                 self.total_telemetry_dropped_stale += 1
                 continue

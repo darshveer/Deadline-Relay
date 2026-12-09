@@ -84,6 +84,26 @@ class TestScheduler(unittest.TestCase):
         self.assertIsNone(self.client.select_next_frame())
         self.assertEqual(self.client.total_telemetry_dropped_stale, 1)
 
+    def test_transit_aware_telemetry_pruning(self):
+        # 160 ms queued age + 110 ms estimated one-way transit (220 ms RTT / 2) = 270 ms > 250 ms
+        self.client.smoothed_rtt_ms = 220.0
+        self.client.enqueue_telemetry(b"HandoverTelemetry")
+        msg_id, ts_ms, payload = self.client.q2_telemetry[0]
+        self.client.q2_telemetry[0] = (msg_id, ts_ms - 160, payload)
+
+        self.assertIsNone(self.client.select_next_frame())
+        self.assertEqual(self.client.total_telemetry_dropped_stale, 1)
+
+        # strict_prio only checks sender age (160 <= 250) and does not prune proactively
+        strict = DeadlineRelayClient(policy="strict_prio", initial_rate_bps=10_000_000.0)
+        strict.smoothed_rtt_ms = 220.0
+        strict.enqueue_telemetry(b"HandoverTelemetry")
+        s_id, s_ts, s_payload = strict.q2_telemetry[0]
+        strict.q2_telemetry[0] = (s_id, s_ts - 160, s_payload)
+        frame = strict.select_next_frame()
+        self.assertIsNotNone(frame)
+        self.assertEqual(strict.total_telemetry_dropped_stale, 0)
+
     def test_strict_priority_starvation(self):
         strict = DeadlineRelayClient(policy="strict_prio", initial_rate_bps=10_000_000.0)
         for _ in range(10):

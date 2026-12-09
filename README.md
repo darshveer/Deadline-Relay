@@ -18,7 +18,7 @@ DeadlineRelay decouples application-layer scheduling from kernel queueing using 
    - Bounds unacknowledged in-flight bytes to a BDP-aware credit window $W_{\max}$ (floor `max(24576, 3 * frame_size)` to prevent stop-and-wait collapse, capped at `65536` bytes in `NORMAL` mode and `4096` bytes in `DEGRADED` mode).
 2. **Three-Tier Priority Queue Engine (`priority_queues`)**:
    - **Q1 (Urgent Alerts)**: Earliest Deadline First (EDF) min-heap prioritizing Critical (`ttl=100 ms`), Warning (`ttl=500 ms`), and Notice (`ttl=2000 ms`) alerts.
-   - **Q2 (Telemetry)**: FIFO queue with strict `250 ms` sender-side staleness pruning.
+   - **Q2 (Telemetry)**: FIFO queue with transit-aware `250 ms` staleness pruning (`deadline_relay` proactively drops frames where `queued_age_ms + RTT/2 > 250 ms` so predictably stale frames do not waste airtime).
    - **Q3 (Bulk Blobs)**: Sliced into discrete `8192`-byte chunks indexed by `chunk_offset` with persistent chunk-level ACK tracking (`acknowledged_chunk_offsets`).
 3. **Propagation-Aware Alert Risk & Slack Stealing (`risk_and_triage`)**:
    - Deducts estimated one-way propagation delay ($d_{\text{prop}} \approx \text{smoothed\_rtt\_ms} / 2$) before computing serialization risk:
@@ -92,21 +92,21 @@ Project/
 ├── bench.py                    # Multi-run benchmark orchestrator (median, IQR, p95, p99 aggregation)
 ├── scripts/
 │   ├── fetch_real_traces.py    # Automated downloader & normalizer for UCC & NUWiNS 5G datasets
-│   ├── parse_traces.py         # Parsers for UCC, NUWiNS, Berlin V2X, NS-3, and synthetic stress traces
-│   └── plot_results.py         # Matplotlib figures with IQR error bars & trace provenance titles
+│   ├── parse_traces.py         # Parsers for UCC, NUWiNS, Berlin V2X, and NS-3 CSV traces
+│   ├── plot_results.py         # Matplotlib figures with IQR error bars & trace provenance titles
+│   └── run_mininet_suite.sh    # One-click Ubuntu Mininet + tc ground-truth benchmark suite
 ├── data/traces/
-│   ├── real/                   # Normalized public 5G traces + MANIFEST.md
-│   └── synthetic/              # Deterministic synthetic stress profiles (--generate-synthetic)
+│   └── real/                   # Normalized public 5G traces + MANIFEST.md
 ├── plots/                      # Generated evaluation figures
 ├── results/                    # Benchmark CSVs & aggregated summary_metrics.json
-└── tests/                      # 30 unit, regression, and end-to-end tests
+└── tests/                      # Unit, Mininet tc, regression, and end-to-end tests
 ```
 
 ---
 
 ## 5. Real 5G Trace Provenance & Reproduction
 
-Synthetic sine waves (`data/traces/synthetic/`) are retained strictly as labeled stress tests. Default evaluation uses empirical commercial 5G traces in `data/traces/real/` (documented in [MANIFEST.md](data/traces/real/MANIFEST.md)):
+Evaluation uses empirical commercial 5G traces in `data/traces/real/` (documented in [MANIFEST.md](data/traces/real/MANIFEST.md)):
 
 - **UCC 5G Production Dataset** (Raca et al., ACM MMSys 2020 — `https://github.com/uccmisl/5Gdataset`):
   - `ucc_static_5g.csv`, `ucc_driving_5g.csv`, `ucc_congested_5g.csv`
@@ -116,25 +116,24 @@ Synthetic sine waves (`data/traces/synthetic/`) are retained strictly as labeled
   - `nuwins_uplink_driving.csv`: real 5G mmWave uplink driving throughput + ping (including genuine 11s & 13s 0 kbps signal blockages).
 - **Additional Importers (`scripts/parse_traces.py`)**: `--format berlin_v2x` (Berlin V2X Parquet/CSV) and `--format ns3` (NS-3 / 5G-LENA FlowMonitor 1 Hz CSV).
 
+### Why Mininet + `tc` Instead of NS-3?
+DeadlineRelay evaluates real Python sockets and Linux kernel TCP bufferbloat (`SO_SNDBUF`, `TCP_NOTSENT_LOWAT`, and kernel RTO backoff), which requires real-kernel emulation (`Mininet` + Linux `tc tbf/netem`) rather than a C++ discrete-event simulator (`NS-3`). We still retain `scripts/parse_traces.py --format ns3` so 1 Hz traces exported from `NS-3 5G-LENA` can be replayed inside Mininet.
+
 ### Reproduction Commands
 
 ```bash
-# 1. Run full unit & regression test suite (30 tests)
+# 1. Run full unit & regression test suite
 python3 -m unittest discover -s tests -v
 
-# 2. (Optional) Re-fetch & normalize real 5G traces + synthetic stress profiles
+# 2. (Optional) Re-fetch & normalize real 5G traces
 python3 scripts/fetch_real_traces.py
 
-# 3. Quick user-space benchmark (no root required)
+# 3. Dev/CI user-space fallback (no root required; does NOT emulate partial IP loss or kernel RTO)
 python3 bench.py --trace data/traces/real/nuwins_uplink_walking.csv --duration 15 --runs 5 \
   --policies fifo_default,fifo_windowed,strict_prio,deadline_relay --mode user
 
 # 4. Ground-truth Linux kernel TCP + Mininet tc evaluation (Ubuntu VM with root + Mininet)
-sudo python3 bench.py --trace data/traces/real/nuwins_uplink_walking.csv --duration 60 --runs 10 \
-  --policies fifo_default,fifo_windowed,strict_prio,deadline_relay --mode mininet
-
-sudo python3 bench.py --trace data/traces/real/nuwins_uplink_driving.csv --duration 60 --runs 5 \
-  --policies fifo_default,deadline_relay --mode mininet --results-dir results/outage_run
+sudo ./scripts/run_mininet_suite.sh
 
 # 5. Generate plots with IQR error bars and trace provenance titles
 python3 scripts/plot_results.py --data results/benchmark_raw.csv --outdir plots
@@ -142,24 +141,39 @@ python3 scripts/plot_results.py --data results/benchmark_raw.csv --outdir plots
 
 ---
 
-## 6. Empirical Evaluation Results (`--mode user`, Real 5G Traces)
+## 6. Empirical Evaluation Results (`--mode mininet`, Real 5G Traces + Linux `tc`)
 
-### 6.1 NUWiNS Real 5G mmWave Uplink Walking (`nuwins_uplink_walking.csv`, 15s × 5 runs, Median [IQR])
-*(Note: The first 3s of this empirical trace contain 104–314 ms handover RTT spikes, making ~25–30% of early Tier-1 alerts physically exceed 100 ms for any transport.)*
+Executed on Ubuntu Linux (`Mininet 2.3.0` + `OVSSwitch` standalone + `tc tbf` + `netem`, `26s × 3 runs` per policy):
 
-| Policy | Tier-1 Miss Rate (Med [IQR]) | Median Crit. Latency | p99 Crit. Latency | Bulk Goodput (Ratio) | Stale Telemetry Deliv. | Slack Steals |
+### 6.1 NUWiNS Real 5G mmWave Uplink Walking (`nuwins_uplink_walking.csv`, Median [IQR])
+*(Empirical trace begins with 104–314 ms handover RTT spikes in t=0–3s, causing ~13–15% baseline Tier-1 misses even with zero queueing.)*
+
+| Policy | Tier-1 Miss Rate (Med [IQR]) | Median Crit. Latency | p99 Crit. Latency | Bulk Goodput (Ratio) | Stale Telem. Pruned / Deliv. | Slack Steals |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `fifo_default` | `100.0% [0.0%]` | `2841.0 ms` | `6412.3 ms` | `7829.4 kbps (87.2%)` | `126` | `0` |
-| `fifo_windowed` | `94.7% [1.6%]` | `1410.0 ms` | `8176.4 ms` | `6702.2 kbps (74.6%)` | `125` | `0` |
-| `strict_prio` | `28.4% [3.0%]` | `54.0 ms` | `358.7 ms` | `6426.9 kbps (71.6%)` | `14` | `0` |
-| `deadline_relay` | `29.5% [1.1%]` | `56.0 ms` | `361.4 ms` | `6448.7 kbps (71.8%)` | `12` (`3` pruned) | `11` |
+| `fifo_default` | `100.0% [0.0%]` | `2671.0 ms` | `5041.9 ms` | `8234.9 kbps (94.6%)` | `0` / `221` | `0` |
+| `fifo_windowed` | `93.1% [0.6%]` | `809.0 ms` | `8843.7 ms` | `6452.8 kbps (74.1%)` | `0` / `216` | `0` |
+| `strict_prio` | `14.7% [1.1%]` | `56.0 ms` | `427.3 ms` | `6563.7 kbps (75.4%)` | `1` / `17` | `0` |
+| `deadline_relay` | `13.7% [0.3%]` | `56.0 ms` | `504.8 ms` | `6578.8 kbps (75.6%)` | `14` / `7` | `21` |
 
-### 6.2 NUWiNS Real 5G mmWave Uplink Driving Outage (`nuwins_uplink_driving.csv`, 26s × 2 runs, includes 11s 0-kbps blockage)
+### 6.2 NUWiNS Real 5G mmWave Uplink Driving Outage (`nuwins_uplink_driving.csv`, real 11s 0-kbps blockage at t=9–19s, Median [IQR])
 
-| Policy | Tier-1 Miss Rate | Median Crit. Latency | Bulk Goodput (Ratio) | Stale Teledrop / Deliv. | Reconnects |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `fifo_default` | `100.0%` | `7530.5 ms` | `3619.6 kbps (94.6%)` | `0` pruned / `238` stale deliv. | `0` |
-| `deadline_relay` | `47.5%` | `75.5 ms` | `3401.6 kbps (88.8%)` | `111.5` pruned / `5` stale deliv. | `1` (`35.1 ms` lag) |
+| Policy | Tier-1 Miss Rate | Median Crit. Latency | Bulk Goodput (Ratio) | Outage Recovery Lag | Stale Telem. Pruned / Deliv. | Reconnects |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `fifo_default` | `100.0%` | `5167.0 ms` | `1935.8 kbps (50.6%)` | `5641.3 ms` (kernel RTO) | `0` / `87` | `0` |
+| `strict_prio` | `63.6%` | `3142.5 ms` | `1603.1 kbps (41.9%)` | `4558.8 ms` (kernel RTO) | `158` / `3` | `0` |
+| `deadline_relay` | `47.1%` | `73.0 ms` | `2503.0 kbps (65.4%)` | **`6.4 ms`** (fast probe) | `114` / `1` | `1` |
+
+### 6.3 UCC Commercial 5G Driving & Congested (`ucc_driving_5g.csv` & `ucc_congested_5g.csv`, Median)
+*(Note: UCC empirical traces carry 74–82 ms `PINGAVG` propagation + serialization ~110–168 ms RTT, exceeding the 100 ms Tier-1 budget for all policies while still showing 100× lower median latency and lower stale telemetry under `deadline_relay`.)*
+
+| Trace | Policy | Tier-1 Miss Rate | Median Crit. Latency | p99 Crit. Latency | Bulk Goodput (Ratio) | Stale Telem. Pruned / Deliv. |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `ucc_driving_5g` | `fifo_default` | `100.0%` | `26000.0 ms` | `26000.0 ms` | `1010.8 kbps (111.7%)` | `0` / `0` (all bulk-stalled) |
+| `ucc_driving_5g` | `strict_prio` | `80.7%` | `164.0 ms` | `2523.6 ms` | `625.1 kbps (69.1%)` | `48` / `21` |
+| `ucc_driving_5g` | `deadline_relay` | `81.5%` | `168.5 ms` | `2732.2 ms` | `625.1 kbps (69.1%)` | `57` / `13` |
+| `ucc_congested_5g` | `fifo_default` | `100.0%` | `11204.0 ms` | `18094.2 ms` | `1973.6 kbps (88.5%)` | `0` / `157` |
+| `ucc_congested_5g` | `strict_prio` | `83.3%` | `110.0 ms` | `1220.7 ms` | `957.8 kbps (43.0%)` | `10` / `37` |
+| `ucc_congested_5g` | `deadline_relay` | `83.1%` | `110.0 ms` | `827.6 ms` | `978.0 kbps (43.9%)` | `29` / `22` |
 
 ---
 

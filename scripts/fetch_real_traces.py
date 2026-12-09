@@ -12,7 +12,7 @@ ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from scripts.parse_traces import generate_synthetic_trace, parse_nuwins_list, parse_ucc_csv, write_trace
+from scripts.parse_traces import parse_nuwins_list, parse_ucc_csv, write_trace
 
 UCC_ZIP_URL = "https://raw.githubusercontent.com/uccmisl/5Gdataset/master/5G-production-dataset.zip"
 NUWINS_BASE = "https://raw.githubusercontent.com/NUWiNS/sigcomm-5gmemu-5g-mmWave-uplink-data/main"
@@ -27,12 +27,10 @@ def download_file(url, dest):
     return dest
 
 
-def fetch_and_build(raw_dir, real_dir, synth_dir, scale_p95_kbps=10000.0):
+def fetch_and_build(raw_dir, real_dir, scale_p95_kbps=10000.0):
     raw_dir = pathlib.Path(raw_dir)
     real_dir = pathlib.Path(real_dir)
-    synth_dir = pathlib.Path(synth_dir)
     real_dir.mkdir(parents=True, exist_ok=True)
-    synth_dir.mkdir(parents=True, exist_ok=True)
 
     manifest_entries = []
 
@@ -119,17 +117,7 @@ def fetch_and_build(raw_dir, real_dir, synth_dir, scale_p95_kbps=10000.0):
         manifest_entries.append((out_name, "NUWiNS 5G-MeMU 2022", f"{t_rel} + {p_rel} (Run {run_idx + 1})", start_s, start_s + dur_s, scale_p95_kbps, len(rows), desc))
         print(f"[Real Trace] Wrote {out_path} ({len(rows)} rows)")
 
-    # 3. Synthetic stress traces in data/traces/synthetic/
-    for fname, prof in [
-        ("outage_11s_synthetic.csv", "outage_11s"),
-        ("car_synthetic.csv", "car"),
-        ("pedestrian_synthetic.csv", "pedestrian"),
-        ("stationary_synthetic.csv", "stationary"),
-        ("congested_synthetic.csv", "congested"),
-    ]:
-        write_trace(generate_synthetic_trace(prof, duration=120, max_kbps=scale_p95_kbps), synth_dir / fname)
-
-    # 4. Write MANIFEST.md
+    # 3. Write MANIFEST.md
     manifest_lines = [
         "# Real 5G Trace Manifest",
         "",
@@ -156,10 +144,9 @@ def main():
     p = argparse.ArgumentParser(description="Fetch and normalize real 5G traces")
     p.add_argument("--raw-dir", default="data/raw")
     p.add_argument("--real-dir", default="data/traces/real")
-    p.add_argument("--synth-dir", default="data/traces/synthetic")
     p.add_argument("--scale-p95", type=float, default=10000.0)
     args = p.parse_args()
-    fetch_and_build(args.raw_dir, args.real_dir, args.synth_dir, args.scale_p95)
+    fetch_and_build(args.raw_dir, args.real_dir, args.scale_p95)
 
 
 if __name__ == "__main__":

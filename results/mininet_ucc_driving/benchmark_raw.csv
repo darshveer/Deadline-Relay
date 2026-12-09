@@ -1,0 +1,13 @@
+mode,trace_file,trace_type,policy,run_idx,duration_sec,total_tier1_alerts,missed_tier1_alerts,tier1_miss_rate,median_critical_latency_ms,p99_critical_latency_ms,median_ack_rtt_ms,bulk_bytes_acked,bulk_goodput_kbps,bulk_goodput_ratio,telemetry_queued,telemetry_dropped_stale,stale_telemetry_delivered,outage_recovery_lag_ms,slack_steals,reconnect_count
+mininet,data/traces/real/ucc_driving_5g.csv,real,fifo_default,1,26,0,0,1.0,26000.0,26000.0,6313.26,3276800,1008.25,1.114,253,0,0,217.28,0,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,fifo_default,2,26,0,0,1.0,26000.0,26000.0,6577.79,3284992,1010.77,1.117,252,0,0,94.6,0,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,fifo_default,3,26,0,0,1.0,26000.0,26000.0,6474.31,3342336,1028.41,1.136,253,0,0,165.51,0,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,fifo_windowed,1,26,0,0,1.0,26000.0,26000.0,171.78,3194880,983.04,1.086,252,0,0,226.39,0,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,fifo_windowed,2,26,0,0,1.0,26000.0,26000.0,171.79,3162112,972.96,1.075,252,0,0,416.54,0,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,fifo_windowed,3,26,0,0,1.0,26000.0,26000.0,172.39,3276800,1008.25,1.114,252,0,0,330.83,0,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,strict_prio,1,26,322,256,0.795,163.0,1433.4,156.07,2129920,655.36,0.724,252,34,23,31.76,0,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,strict_prio,2,26,328,269,0.8201,173.0,2523.57,154.5,2031616,625.11,0.691,252,48,21,862.71,0,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,strict_prio,3,26,327,264,0.8073,164.0,2689.22,155.36,2007040,617.55,0.682,252,54,15,976.61,0,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,deadline_relay,1,26,334,280,0.8383,168.5,2732.17,151.63,2031616,625.11,0.691,252,60,16,3758.16,10,1
+mininet,data/traces/real/ucc_driving_5g.csv,real,deadline_relay,2,26,330,269,0.8152,163.0,1540.0,150.39,2154496,662.92,0.732,252,45,13,8.71,8,0
+mininet,data/traces/real/ucc_driving_5g.csv,real,deadline_relay,3,26,338,273,0.8077,176.0,2758.34,147.73,2015232,620.07,0.685,252,57,13,3992.98,7,1

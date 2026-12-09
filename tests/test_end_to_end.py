@@ -1,4 +1,4 @@
-"""End-to-end integration tests and gate checks on real & synthetic 5G traces."""
+"""End-to-end integration tests and gate checks on real 5G traces."""
 
 import csv
 import hashlib
@@ -131,7 +131,7 @@ class TestGateChecks(unittest.TestCase):
                 srv.stop()
                 srv_thread.join(timeout=1.0)
 
-    def test_all_real_and_synthetic_traces_valid(self):
+    def test_all_real_traces_valid(self):
         real_traces = [
             "ucc_static_5g.csv",
             "ucc_driving_5g.csv",
@@ -139,19 +139,9 @@ class TestGateChecks(unittest.TestCase):
             "nuwins_uplink_walking.csv",
             "nuwins_uplink_driving.csv",
         ]
-        synth_traces = [
-            "outage_11s_synthetic.csv",
-            "car_synthetic.csv",
-            "pedestrian_synthetic.csv",
-            "stationary_synthetic.csv",
-            "congested_synthetic.csv",
-        ]
         for name in real_traces:
             rows = load_trace(f"data/traces/real/{name}")
             self.assertGreaterEqual(len(rows), 100, f"Real trace missing or short: {name}")
-        for name in synth_traces:
-            rows = load_trace(f"data/traces/synthetic/{name}")
-            self.assertGreaterEqual(len(rows), 100, f"Synthetic trace missing or short: {name}")
 
 
 if __name__ == "__main__":

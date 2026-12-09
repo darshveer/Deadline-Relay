@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark runner (bench.py): sweeps policies over real/synthetic 5G traces with statistical aggregation."""
+"""Benchmark runner (bench.py): sweeps policies over real 5G traces with statistical aggregation."""
 
 import argparse
 import csv
@@ -27,11 +27,9 @@ from topo import Mininet5GTopo, UserSpaceLinkProxy, _step_duration, load_trace
 
 def infer_trace_type(trace_file):
     p = str(trace_file).lower()
-    if "synthetic" in p:
-        return "synthetic"
     if "real" in p or "ucc" in p or "nuwins" in p or "berlin" in p:
         return "real"
-    return "synthetic"
+    return "custom"
 
 
 def avg_trace_capacity_kbps(trace_file, duration_sec):
@@ -226,45 +224,83 @@ def _collect_iteration_metrics(policy, trace_file, duration_sec, run_idx, res_di
 
 
 def _run_mininet_iteration(policy, trace_file, duration_sec, run_idx, res_dir, metrics_csv, server_port):
-    topo = Mininet5GTopo(trace_file)
+    project_root = pathlib.Path(__file__).resolve().parent
+    sub_env = {
+        **os.environ,
+        "PYTHONPATH": str(project_root),
+        "PYTHONUNBUFFERED": "1",
+    }
+    server_script = str(project_root / "server.py")
+    worker_script = str(pathlib.Path(__file__).resolve())
+    abs_trace = str(pathlib.Path(trace_file).resolve())
+    abs_metrics = str(metrics_csv.resolve())
+    abs_out_dir = str((res_dir / "received_files").resolve())
+    worker_json = (res_dir / f"worker_{policy}_run{run_idx}.json").resolve()
+    if worker_json.exists():
+        worker_json.unlink()
+
+    topo = Mininet5GTopo(abs_trace)
     if not topo.build_and_run():
         raise RuntimeError("Mininet mode requested, but Mininet could not start (requires root + Mininet installed).")
 
     h1 = topo.net.get("h1")
     h2 = topo.net.get("h2")
-    worker_json = res_dir / f"worker_{policy}_run{run_idx}.json"
-    if worker_json.exists():
-        worker_json.unlink()
-
-    h2_proc = h2.popen([
-        sys.executable, "server.py",
-        "--host", "10.0.0.2",
-        "--port", str(server_port),
-        "--metrics-file", str(metrics_csv),
-        "--out-dir", str(res_dir / "received_files"),
-    ])
-    time.sleep(0.5)
+    h1_proc = None
+    h2_proc = h2.popen(
+        [
+            sys.executable, server_script,
+            "--host", "10.0.0.2",
+            "--port", str(server_port),
+            "--metrics-file", abs_metrics,
+            "--out-dir", abs_out_dir,
+        ],
+        cwd=str(project_root),
+        env=sub_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
 
     try:
-        h1_proc = h1.popen([
-            sys.executable, __file__,
-            "--_worker",
-            "--server-host", "10.0.0.2",
-            "--port", str(server_port),
-            "--policy", policy,
-            "--trace", str(trace_file),
-            "--duration", str(duration_sec),
-            "--worker-out", str(worker_json),
-        ])
+        time.sleep(0.5)
+        if h2_proc.poll() is not None:
+            _, err = h2_proc.communicate(timeout=2)
+            raise RuntimeError(f"Mininet server exited prematurely (rc={h2_proc.returncode}): {err.strip()}")
+
+        h1_proc = h1.popen(
+            [
+                sys.executable, worker_script,
+                "--_worker",
+                "--server-host", "10.0.0.2",
+                "--port", str(server_port),
+                "--policy", policy,
+                "--trace", abs_trace,
+                "--duration", str(duration_sec),
+                "--worker-out", str(worker_json),
+            ],
+            cwd=str(project_root),
+            env=sub_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         rc = h1_proc.wait(timeout=duration_sec + 30)
         if rc != 0:
-            raise RuntimeError(f"Mininet client worker exited with code {rc}")
+            _, h1_err = h1_proc.communicate(timeout=2)
+            raise RuntimeError(f"Mininet client worker exited with code {rc}: {h1_err.strip()}")
     finally:
-        h2_proc.terminate()
-        try:
-            h2_proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            h2_proc.kill()
+        if h1_proc is not None and h1_proc.poll() is None:
+            h1_proc.terminate()
+            try:
+                h1_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                h1_proc.kill()
+        if h2_proc.poll() is None:
+            h2_proc.terminate()
+            try:
+                h2_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                h2_proc.kill()
         topo.stop()
 
     with open(worker_json, "r") as wf:
@@ -404,7 +440,17 @@ def main():
     p.add_argument("--duration", type=int, default=15)
     p.add_argument("--runs", type=int, default=5)
     p.add_argument("--policies", default="fifo_default,fifo_windowed,strict_prio,deadline_relay")
-    p.add_argument("--mode", default="user", choices=["user", "mininet"])
+    p.add_argument(
+        "--mode",
+        default="user",
+        choices=["user", "mininet"],
+        help=(
+            "mininet: Ground-truth evaluation using real Linux kernel TCP + tc (tbf + netem). "
+            "Use for all final benchmarks. | "
+            "user: Dev/CI pure-Python proxy fallback (no root required; does NOT emulate "
+            "partial IP packet loss or kernel TCP RTO)."
+        ),
+    )
     p.add_argument("--results-dir", default="results")
     # Internal Mininet worker flags
     p.add_argument("--_worker", action="store_true", help=argparse.SUPPRESS)

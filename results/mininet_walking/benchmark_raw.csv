@@ -1,0 +1,13 @@
+mode,trace_file,trace_type,policy,run_idx,duration_sec,total_tier1_alerts,missed_tier1_alerts,tier1_miss_rate,median_critical_latency_ms,p99_critical_latency_ms,median_ack_rtt_ms,bulk_bytes_acked,bulk_goodput_kbps,bulk_goodput_ratio,telemetry_queued,telemetry_dropped_stale,stale_telemetry_delivered,outage_recovery_lag_ms,slack_steals,reconnect_count
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,fifo_default,1,26,284,284,1.0,2573.0,5077.16,1967.24,26722304,8222.25,0.945,253,0,223,,0,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,fifo_default,2,26,299,299,1.0,2707.0,5041.92,2038.44,26763264,8234.85,0.946,253,0,221,,0,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,fifo_default,3,26,304,304,1.0,2671.0,4952.47,2032.35,26763264,8234.85,0.946,253,0,221,,0,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,fifo_windowed,1,26,327,307,0.9388,816.0,8708.74,52.3,20971520,6452.78,0.741,253,0,218,,0,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,fifo_windowed,2,26,335,312,0.9313,809.0,8843.68,50.84,20692992,6367.07,0.732,253,0,211,,0,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,fifo_windowed,3,26,330,306,0.9273,768.5,8872.13,52.14,20971520,6452.78,0.741,253,0,216,,0,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,strict_prio,1,26,326,43,0.1319,56.0,405.5,55.02,21749760,6692.23,0.769,253,1,16,,0,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,strict_prio,2,26,340,50,0.1471,55.0,518.06,55.35,20971520,6452.78,0.741,253,2,17,,0,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,strict_prio,3,26,325,50,0.1538,58.0,427.28,55.56,21331968,6563.68,0.754,253,1,17,,0,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,deadline_relay,1,26,329,45,0.1368,56.0,614.0,55.5,21381120,6578.81,0.756,253,16,7,,31,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,deadline_relay,2,26,334,47,0.1407,55.0,423.73,54.5,21553152,6631.74,0.762,253,10,6,,21,0
+mininet,data/traces/real/nuwins_uplink_walking.csv,real,deadline_relay,3,26,332,45,0.1355,56.0,504.76,55.29,20971520,6452.78,0.741,253,14,7,,19,0

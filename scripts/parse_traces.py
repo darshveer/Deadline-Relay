@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""5G trace parser & normalizer for real public datasets (UCC, NUWiNS, Berlin V2X, NS-3) + synthetic profiles."""
+"""5G trace parser & normalizer for real public datasets (UCC, NUWiNS, Berlin V2X, NS-3)."""
 
 import argparse
 import csv
 import io
 import math
 import pathlib
-import random
 import statistics
 from datetime import datetime
 
@@ -338,47 +337,6 @@ def parse_generic_csv(path, scale_p95_kbps=10000.0, no_scale=False):
     return normalize_p95(rows, scale_p95_kbps=scale_p95_kbps, no_scale=no_scale)
 
 
-def generate_synthetic_trace(profile, duration=120, max_kbps=10000.0, seed=42):
-    """Deterministic synthetic stress profiles (labeled clearly as synthetic)."""
-    random.seed(seed)
-    rows = []
-    for t in range(duration):
-        delay, loss = 12.0, 0.0
-        if profile == "stationary":
-            pct = max(0.6, min(1.0, 0.85 + 0.08 * math.sin(2 * math.pi * t / 30) + random.gauss(0, 0.03)))
-            delay += random.uniform(0, 4)
-        elif profile == "pedestrian":
-            pct = max(0.25, min(0.95, 0.65 + 0.20 * math.sin(2 * math.pi * t / 20) + random.gauss(0, 0.08)))
-            delay += 3.0 + random.uniform(0, 8)
-            loss = 0.01 if random.random() < 0.05 else 0.0
-        elif profile in ("car", "vehicular"):
-            if 45 <= t <= 49:
-                pct, delay, loss = 0.0, 300.0, 1.0
-            elif 50 <= t <= 53:
-                pct, delay, loss = 0.30 * (t - 49), 30.0, 0.05
-            else:
-                fade = 0.25 * math.sin(2 * math.pi * t / 40) + 0.15 * math.cos(2 * math.pi * t / 6)
-                pct = max(0.10, min(1.0, 0.60 + fade + random.gauss(0, 0.06)))
-                delay += 5.0 + random.uniform(0, 12)
-                loss = 0.02 if random.random() < 0.08 else 0.0
-        elif profile in ("outage", "outage_11s"):
-            pct, delay, loss = (0.0, 500.0, 1.0) if 15 <= t <= 25 else (0.80, 15.0, 0.0)
-        elif profile == "congested":
-            pct = max(0.10, min(0.40, 0.25 + 0.10 * math.sin(2 * math.pi * t / 12) + random.gauss(0, 0.05)))
-            delay += 10.0 + random.uniform(0, 15)
-            loss = 0.03 if random.random() < 0.15 else 0.0
-        else:
-            pct = 0.70
-
-        rows.append({
-            "time_sec": t,
-            "bitrate_kbps": round(max(0.0, pct * max_kbps), 1),
-            "delay_ms": round(delay, 1),
-            "loss_pct": round(loss, 4),
-        })
-    return rows
-
-
 def write_trace(rows, out_path):
     out_path = pathlib.Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -390,7 +348,7 @@ def write_trace(rows, out_path):
 
 def main():
     p = argparse.ArgumentParser(description="5G Trace Parser & Normalizer")
-    p.add_argument("--input", help="Input raw trace file")
+    p.add_argument("--input", required=True, help="Input raw trace file")
     p.add_argument("--ping-file", help="Optional NUWiNS ping .list file")
     p.add_argument("--format", default="auto", choices=["auto", "ucc", "nuwins", "berlin_v2x", "ns3", "generic"])
     p.add_argument("--direction", default="dl", choices=["dl", "ul"], help="UCC bitrate column preference")
@@ -400,27 +358,11 @@ def main():
     p.add_argument("--duration", type=int, default=120)
     p.add_argument("--run-index", type=int, default=0)
     p.add_argument("--out", default="trace.csv")
-    p.add_argument("--generate-synthetic", action="store_true", help="Write synthetic stress profiles to --outdir")
-    p.add_argument("--outdir", default="data/traces/synthetic")
     args = p.parse_args()
 
     scale_kbps = parse_rate_kbps(args.scale_p95)
-    if args.generate_synthetic:
-        profiles = {
-            "outage_11s_synthetic.csv": "outage_11s",
-            "car_synthetic.csv": "car",
-            "pedestrian_synthetic.csv": "pedestrian",
-            "stationary_synthetic.csv": "stationary",
-            "congested_synthetic.csv": "congested",
-        }
-        for fname, prof in profiles.items():
-            target = pathlib.Path(args.outdir) / fname
-            write_trace(generate_synthetic_trace(prof, args.duration, scale_kbps), target)
-            print(f"Generated synthetic trace: {target}")
-        return
-
-    if not args.input or not pathlib.Path(args.input).exists():
-        p.error("--input must point to an existing trace file (or pass --generate-synthetic)")
+    if not pathlib.Path(args.input).exists():
+        p.error(f"--input file not found: {args.input}")
 
     fmt = args.format
     if fmt == "auto":

@@ -303,51 +303,97 @@ class Mininet5GTopo:
         self.tc_errors = 0
         self._tc_thread = None
 
+    @staticmethod
+    def build_tc_commands(iface, rate_bps, delay_ms, loss_pct):
+        """Return (tbf_cmd, netem_cmd) argument lists for Linux tc qdisc replace."""
+        safe_delay = max(0.0, float(delay_ms))
+        is_blackout = (rate_bps <= 0.0) or (loss_pct >= 0.999)
+        if is_blackout:
+            # tc tbf rejects 0kbit; use 100kbit root + netem loss 100% to drop all packets cleanly
+            tbf_cmd = [
+                "tc", "qdisc", "replace", "dev", iface,
+                "root", "handle", "1:", "tbf",
+                "rate", "100kbit", "burst", "16000", "latency", "50ms",
+            ]
+            netem_cmd = [
+                "tc", "qdisc", "replace", "dev", iface,
+                "parent", "1:1", "handle", "10:", "netem",
+                "delay", f"{safe_delay:.1f}ms", "loss", "100%",
+            ]
+            return tbf_cmd, netem_cmd
+
+        rate_kbit = max(1, int(rate_bps / 1000.0))
+        burst_bytes = max(16000, int(rate_bps / 250.0))
+        loss_val = min(100.0, max(0.0, float(loss_pct) * 100.0))
+        tbf_cmd = [
+            "tc", "qdisc", "replace", "dev", iface,
+            "root", "handle", "1:", "tbf",
+            "rate", f"{rate_kbit}kbit", "burst", str(burst_bytes), "latency", "50ms",
+        ]
+        netem_cmd = [
+            "tc", "qdisc", "replace", "dev", iface,
+            "parent", "1:1", "handle", "10:", "netem",
+            "delay", f"{safe_delay:.1f}ms", "loss", f"{loss_val:.2f}%",
+        ]
+        return tbf_cmd, netem_cmd
+
     def build_and_run(self):
         try:
-            from mininet.link import TCLink
+            from mininet.link import Link
             from mininet.net import Mininet
-            from mininet.node import Controller, OVSSwitch
+            from mininet.node import OVSSwitch
         except ImportError:
             print("[Mininet] Mininet not installed; use --mode user instead.", file=sys.stderr)
             return False
 
-        self.net = Mininet(controller=Controller, switch=OVSSwitch, link=TCLink)
-        self.net.addController("c0")
+        # Use standalone OVSSwitch (no external controller binary required) + plain Link
+        # so Mininet does not attach a conflicting htb root qdisc.
+        self.net = Mininet(controller=None, switch=OVSSwitch, link=Link)
         h1 = self.net.addHost("h1", ip="10.0.0.1/24")
         h2 = self.net.addHost("h2", ip="10.0.0.2/24")
-        s1 = self.net.addSwitch("s1")
-        self.net.addLink(h1, s1, bw=100)
-        self.net.addLink(s1, h2, bw=10, delay="25ms", max_queue_size=100)
+        s1 = self.net.addSwitch("s1", failMode="standalone")
+        self.net.addLink(h1, s1)
+        self.net.addLink(s1, h2)
         self.net.start()
 
+        # Clear any default qdisc before attaching root tbf + child netem
+        self._cleanup_tc(self.iface)
         self.running = True
+        if self.trace:
+            _, rate_bps, delay_ms, loss_pct = self.trace[0]
+            self.apply_step(self.iface, rate_bps, delay_ms, loss_pct)
+
         self._tc_thread = threading.Thread(target=self._tc_loop, args=(self.iface,), daemon=True)
         self._tc_thread.start()
         return True
 
     def _run_tc(self, cmd):
-        res = subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if res.returncode != 0:
             self.tc_errors += 1
             if self.tc_errors <= 5:
-                print(f"[Mininet tc WARN] '{cmd}' failed: {res.stderr.strip()}", file=sys.stderr)
+                cmd_str = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
+                print(f"[Mininet tc WARN] '{cmd_str}' failed: {res.stderr.strip()}", file=sys.stderr)
         return res.returncode == 0
+
+    def apply_step(self, iface, rate_bps, delay_ms, loss_pct):
+        tbf_cmd, netem_cmd = self.build_tc_commands(iface, rate_bps, delay_ms, loss_pct)
+        ok_tbf = self._run_tc(tbf_cmd)
+        ok_netem = self._run_tc(netem_cmd)
+        if ok_tbf and ok_netem:
+            self.tc_steps_applied += 1
+        return ok_tbf and ok_netem
 
     def _tc_loop(self, iface):
         idx = 0
+        skip_first = self.tc_steps_applied > 0
         try:
             while self.running and self.trace:
-                _, rate_bps, delay_ms, loss_pct = self.trace[idx]
-                is_blackout = (rate_bps <= 0.0) or (loss_pct >= 0.999)
-                if is_blackout:
-                    self._run_tc(f"tc qdisc replace dev {iface} root handle 1: tbf rate 1000kbit burst 16kbit latency 50ms")
-                    self._run_tc(f"tc qdisc replace dev {iface} parent 1:1 handle 10: netem delay {delay_ms:.1f}ms loss 100%")
+                if skip_first:
+                    skip_first = False
                 else:
-                    rate_kbit = max(1, int(rate_bps / 1000.0))
-                    self._run_tc(f"tc qdisc replace dev {iface} root handle 1: tbf rate {rate_kbit}kbit burst 16kbit latency 50ms")
-                    self._run_tc(f"tc qdisc replace dev {iface} parent 1:1 handle 10: netem delay {delay_ms:.1f}ms loss {loss_pct * 100:.2f}%")
-                self.tc_steps_applied += 1
+                    _, rate_bps, delay_ms, loss_pct = self.trace[idx]
+                    self.apply_step(iface, rate_bps, delay_ms, loss_pct)
 
                 dt = _step_duration(self.trace, idx)
                 idx = (idx + 1) % len(self.trace)
@@ -358,7 +404,7 @@ class Mininet5GTopo:
             self._cleanup_tc(iface)
 
     def _cleanup_tc(self, iface):
-        subprocess.run(f"tc qdisc del dev {iface} root", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["tc", "qdisc", "del", "dev", iface, "root"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def stop(self):
         self.running = False
@@ -373,7 +419,7 @@ class Mininet5GTopo:
 def main():
     p = argparse.ArgumentParser(description="DeadlineRelay Topology & Trace Replayer")
     p.add_argument("--mode", default="user", choices=["user", "mininet"])
-    p.add_argument("--trace", default="data/traces/car_5g.csv")
+    p.add_argument("--trace", default="data/traces/real/ucc_driving_5g.csv")
     p.add_argument("--port", type=int, default=9998)
     p.add_argument("--target-port", type=int, default=9999)
     args = p.parse_args()
